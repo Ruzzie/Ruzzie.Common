@@ -23,10 +23,14 @@ namespace Ruzzie.Common.Collections;
 /// <remarks>
 ///
 /// A double buffer (front / back ) is used to separate the reading from the
-///   writing this is optimized for lot's of single concurrent fast writes and
-///   a single Batch Read every xxx writes.
+///   writing this is optimized for lots of single concurrent fast writes and
+///   a single Batch Read every N writes.
 ///
-///  This implementation uses atomic operations and spinning as a synchronization mechanism.
+///  This implementation uses atomic operations and spinwaits as a synchronization mechanism.
+///  Every TryAdd costs two compare-exchange loops on one shared header, where
+///  the locking implementations cost a single acquire, so it is the slowest of
+///  the three under low contention. What it buys is that no producer waits on
+///  another producer's lock. Measure at your own producer count.
 /// </remarks>
 public sealed class QueueBufferSW<T> : IQueueBuffer<T>
 {
@@ -35,7 +39,7 @@ public sealed class QueueBufferSW<T> : IQueueBuffer<T>
     private readonly ulong         _capacity;
 
     /// contains in which buffer to write (front or back) and the nat. index of the buffer
-    //   note: when we use a ulong value directly and the appropriate Interlocked methods the ReadBuffer does not
+    //   note: when we use an ulong value directly and the appropriate Interlocked methods the ReadBuffer does not
     //         function correctly; (my guess is it has something to do with cache-line, .net core and u-longs)
     //         although the logic is exactly the same.
     //         So now we use the VolatileLong wrapper (which uses a long (signed)) under the hood and everything is ok!
@@ -104,7 +108,7 @@ public sealed class QueueBufferSW<T> : IQueueBuffer<T>
     {
         if (QueueBufferSW.SelectIndex((ulong)_writeHeader.ReadUnfenced()) >= _capacity)
         {
-            // fast path full check
+            // fast path 'is full' check
             return false;
         }
 
@@ -121,13 +125,15 @@ public sealed class QueueBufferSW<T> : IQueueBuffer<T>
         {
             if (++loopCount > 0)
             {
-                spinWait.SpinOnce();
+                // pass -1, such that thread.sleep is never used (we don't want the slow path of thread.sleep.)
+                //  the spinWait will internally determine if it should yield the current thread
+                spinWait.SpinOnce(-1);
             }
 
             currentHeader = (ulong)_writeHeader.VolatileValue;
 
             // GET WRITE SLOT (IDX)
-            //  since the idx are the LSB bits, we can just increment -----v
+            //  since the idx are the LSB bits, we can just increment ----v
             nextHeader = QueueBufferSW.IncrementProducer(currentHeader) + 1;
 
             if (QueueBufferSW.SelectIndex(nextHeader) > _capacity)
@@ -154,11 +160,21 @@ public sealed class QueueBufferSW<T> : IQueueBuffer<T>
         }
         finally
         {
+            loopCount = 0;
             //3. DECREMENT THE PRODUCER COUNT
             //  Done producing so decrementProducer
             ulong updatedHeader;
             do
             {
+                if (++loopCount > 0)
+                {
+                    // pass -1, such that thread.sleep is never used (we don't want the slow path of thread.sleep.)
+                    //  the spinWait will internally determine if it should yield the current thread
+                    spinWait.SpinOnce(-1);
+                }
+
+                // we really need to read with a memory-barrier in place
+                //   when contention is high we get to many 'dirty' reads. (perf tested)
                 currentHeader = (ulong)_writeHeader.VolatileValue;
                 updatedHeader = QueueBufferSW.DecrementProducer(currentHeader);
             } while (!_writeHeader.AtomicCompareExchange((long)updatedHeader, (long)currentHeader));
@@ -173,7 +189,7 @@ public sealed class QueueBufferSW<T> : IQueueBuffer<T>
     /// The ReadHandle should be disposed after use to free the ReadHandle.
     /// Supports only one ReadHandle at a time.
     /// <remarks>
-    /// Effectively this methods swaps the front and back buffer to snapshot
+    /// Effectively this method swaps the front and back buffer to snapshot
     ///   (and let writers continue writing).
     /// </remarks>
     [SkipLocalsInit]
@@ -228,10 +244,10 @@ public sealed class QueueBufferSW<T> : IQueueBuffer<T>
         } while (!_writeHeader.AtomicCompareExchange((long)nextHeader, (long)doneProducingHeader));
 
 
-        // so now we have swapped the buffers and we know how many items are in the 'backbuffer'
+        // so now we have swapped the buffers, and we know how many items are in the 'backbuffer'
 
         // due to optimization (and concurrency) the _index could be larger than the
-        //   length so we need to take that into account when calculating the length
+        //   length, so we need to take that into account when calculating the length
         var numberOfItems = Math.Min(QueueBufferSW.SelectIndex(currentHeader), _capacity);
         var bufferIdx     = QueueBufferSW.SelectCurrentBufferIdx(currentHeader);
 
@@ -259,12 +275,12 @@ public sealed class QueueBufferSW<T> : IQueueBuffer<T>
 [SkipLocalsInit]
 internal static class QueueBufferSW
 {
-    //                                current_producer_count
-    //                                 buffer
-    //                                    |
-    //         write buffer select --+    |         writeIndex in buffer (23 bits) (8_388_607)
-    //                               |    |               |
-    //                               v /------\ /---------------------\
+    //                                 current_producer_count
+    //                                  buffer
+    //                                     |
+    //          write buffer select --+    |         writeIndex in buffer (23 bits) (8_388_607)
+    //                                |    |               |
+    //                                v /------\ /---------------------\
     internal const ulong AT_WR_HD = 0b0_00000000_00000000000000000000000;
     //                               \---------------------------------/
     //                                       ATOMIC WRITE HEADER
@@ -313,6 +329,7 @@ internal static class QueueBufferSW
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ulong DecrementProducer(ulong packedBits)
     {
+        //TODO: BOUNDS CHECK
         var currentCount = SelectCurrentProducerCount(packedBits);
 
         return SetProducerCount(packedBits, currentCount - 1);
@@ -327,6 +344,7 @@ internal static class QueueBufferSW
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ulong SelectIndex(ulong packedBits)
     {
+        //TODO: BOUNDS CHECK
         return packedBits & SELECT_INDEX_MASK;
     }
 }

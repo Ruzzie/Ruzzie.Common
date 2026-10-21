@@ -229,7 +229,7 @@ public class SimpleRandom : Random
     }
 
     /// <summary>
-    /// Resets the the generator with a new seed.
+    /// Resets the generator with a new seed.
     /// </summary>
     /// <param name="newSeed">The new seed.</param>
     public void Reset(long newSeed)

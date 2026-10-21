@@ -33,7 +33,7 @@ public class FlashCache<TKey, TValue> : IFixedSizeCache<TKey, TValue>
     ///     All lookups in the cache are an O(1)
     ///     operation.
     ///     The maximum size of the Cache object itself is guaranteed.
-    /// </remarks>        
+    /// </remarks>
     public FlashCache(IEqualityComparer<TKey>? comparer, int maxItemCount)
     {
         if (maxItemCount < 2)
@@ -49,10 +49,10 @@ public class FlashCache<TKey, TValue> : IFixedSizeCache<TKey, TValue>
     }
 
     /// <summary>
-    ///     Constructor. Creates the FlashCache of a fixed maximumSizeInMb.
+    ///     Constructor. Creates the FlashCache of a fixed size.
     ///     The use is a fixed size cache. Items are NOT guaranteed to be cached forever. Locations will be overwritten based
     ///     on the hashcode.
-    ///     This cache guarantees a fixed size and read and write thread safety. The cache will estimate the probable size of each type in the cache. 
+    ///     This cache guarantees a fixed size and read and write thread safety. The cache will estimate the probable size of each type in the cache.
     ///     The size calculation in general use cases is pessimistic. If you see a big difference in real memory usage and the size of the cache, tune it with the parameters or give a larger size.
     /// </summary>
     /// <exception cref="ArgumentException">When the maximumSizeInMb is less than 1.</exception>
@@ -61,7 +61,7 @@ public class FlashCache<TKey, TValue> : IFixedSizeCache<TKey, TValue>
     ///     All lookups in the cache are an O(1)
     ///     operation.
     ///     The maximum size of the Cache object itself is guaranteed.
-    /// </remarks>   
+    /// </remarks>
     public FlashCache(int maxItemCount) : this(null, maxItemCount)
     {
     }

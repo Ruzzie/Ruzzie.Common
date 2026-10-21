@@ -22,7 +22,7 @@ namespace Ruzzie.Common.Collections;
 /// <remarks>
 ///
 /// A double buffer (front / back ) is used to separate the reading from the
-///   writing this is optimized for lot's of single concurrent fast writes and
+///   writing this is optimized for lots of single concurrent fast writes and
 ///   a single Batch Read every xxx writes.
 ///
 /// This implementation uses a SpinLock as a 'locking' mechanism.
@@ -36,7 +36,9 @@ public sealed class QueueBufferSL<T> : IQueueBuffer<T>
     /// contains in which buffer to write (front or back) and the nat. index of the buffer
     private volatile int _writeHeader;
 
-    private          SpinLock   _spinLock         = new SpinLock();
+    // (false) deliberately: the parameterless ctor turns on thread-owner
+    //   tracking, which is the debug mode
+    private          SpinLock   _spinLock         = new SpinLock(false);
     private readonly AtomicBool _lockedForReading = new AtomicBool();
 
 
@@ -145,7 +147,11 @@ public sealed class QueueBufferSL<T> : IQueueBuffer<T>
 
         try
         {
-            _spinLock.Enter(ref lockTaken);
+            while (lockTaken == false)
+            {
+                _spinLock.Enter(ref lockTaken);
+            }
+
             _lockedForReading.WriteUnfenced(true); // no volatile / atomic write needed since we lock
 
             var currentWriteHeader = _writeHeader;
@@ -156,9 +162,9 @@ public sealed class QueueBufferSL<T> : IQueueBuffer<T>
             // since we use a 'lock' we need not compare-exchange and the sorts
             _writeHeader = swappedWriteHeader;
 
-            // so now we have swapped the buffers and we know how many items are in the 'backbuffer'
+            // so now we have swapped the buffers, and we know how many items are in the 'back-buffer'
             // due to optimization (and concurrency) the _index could be larger than the
-            //   length so we need to take that into account when calculating the length
+            //   length, so we need to take that into account when calculating the length
             var numberOfItems = Math.Min(QueueBufferSL.SelectIndex(currentWriteHeader), _capacity);
 
             var data = new ReadOnlySpan<T>(_doubleBuffers[QueueBufferSL.SelectBuffer(currentWriteHeader)]
@@ -171,7 +177,9 @@ public sealed class QueueBufferSL<T> : IQueueBuffer<T>
         finally
         {
             if (lockTaken)
+            {
                 _spinLock.Exit();
+            }
         }
     }
 
@@ -192,7 +200,7 @@ public sealed class QueueBufferSL<T> : IQueueBuffer<T>
 internal static class QueueBufferSL
 {
     // this indicates whether to write to the first or the second buffer (front or back)
-    //  front and backbuffer are swapped by flipping this bit
+    //  front and back-buffer are swapped by flipping this bit
     //   we should guard against the max size which is capped by this
     internal const int BufferSelectionMask = 0b1 << 30;
     internal const int SelectIndexMask     = 0b00111111_11111111_11111111_11111111;

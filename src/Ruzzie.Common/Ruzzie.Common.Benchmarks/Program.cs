@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
@@ -17,7 +18,17 @@ namespace Ruzzie.Common.Benchmarks
     {
         private static void Main(string[] args)
         {
-            var _ = BenchmarkRunner.Run(new[] { typeof(QueueBufferReadUnderPressure) });
+            if (args.Length > 0)
+            {
+                BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args);
+                return;
+            }
+
+            var _ = BenchmarkRunner.Run(new[]
+                                        {
+                                            typeof(QueueBufferReadUnderPressure), typeof(QueueBufferReadWriteOne)
+                                          , typeof(QueueBufferWrite)
+                                        });
         }
     }
 
@@ -29,8 +40,9 @@ namespace Ruzzie.Common.Benchmarks
     [MemoryDiagnoser]
     public class QueueBufferReadUnderPressure
     {
-        private readonly QueueBufferSL<int> _queueBufferSl;
-        private readonly QueueBufferSW<int> _queueBufferSW;
+        private readonly QueueBufferSL<int>   _queueBufferSl;
+        private readonly QueueBufferSW<int>   _queueBufferSW;
+        private readonly ConcurrentQueue<int> _concurrentQueue;
 
         private readonly int[] _queueOutputPlaceholder = new int[N];
 
@@ -40,11 +52,13 @@ namespace Ruzzie.Common.Benchmarks
         private const    int    ConcurrentProducersCount = 2;
         private readonly Task[] _producerSLTasks         = new Task[ConcurrentProducersCount];
         private readonly Task[] _producerSWTasks         = new Task[ConcurrentProducersCount];
+        private readonly Task[] _producerQueuTasks       = new Task[ConcurrentProducersCount];
 
         public QueueBufferReadUnderPressure()
         {
-            _queueBufferSl = new QueueBufferSL<int>(N);
-            _queueBufferSW = new QueueBufferSW<int>(N);
+            _queueBufferSl   = new QueueBufferSL<int>(N);
+            _queueBufferSW   = new QueueBufferSW<int>(N);
+            _concurrentQueue = new ConcurrentQueue<int>();
         }
 
         private volatile bool _running;
@@ -77,6 +91,19 @@ namespace Ruzzie.Common.Benchmarks
             }
         }
 
+        private void AddItemsQueue()
+        {
+            int trivial = 0;
+            while (_running)
+            {
+                _concurrentQueue.Enqueue(++trivial);
+                if (trivial % 16 == 0)
+                {
+                    Thread.Sleep(10);
+                }
+            }
+        }
+
         [GlobalSetup]
         public void Setup()
         {
@@ -86,6 +113,7 @@ namespace Ruzzie.Common.Benchmarks
             {
                 _producerSLTasks[i] = Task.Run(AddItemsSl);
                 _producerSWTasks[i] = Task.Run(AddItemsSw);
+                //_producerQueuTasks[i] = Task.Run(AddItemsQueue);
             }
         }
 
@@ -112,10 +140,16 @@ namespace Ruzzie.Common.Benchmarks
             return readHandle.Data;
         }
 
+        /*[Benchmark]
+        public ReadOnlySpan<int> ConcurrentQueueBaseLine()
+        {
+            return _concurrentQueue.ToArray();
+        }*/
+
         [Benchmark]
         public ReadOnlySpan<int> ArrayAsSpanBaseLine()
         {
-            return _queueOutputPlaceholder.AsSpan(0, 100);
+            return _queueOutputPlaceholder.AsSpan(0, 1024);
         }
     }
 

@@ -2,10 +2,10 @@
 
     <PropertyGroup>
         <Description>Common libraries used in other projects</Description>
-        <Copyright>Copyright © Dorus Verhoeckx 2023</Copyright>
+        <Copyright>Copyright © DCrafting 2023</Copyright>
         <AssemblyTitle>Ruzzie.Common</AssemblyTitle>
         <NeutralLanguage>en-US</NeutralLanguage>
-        <Authors>Dorus Verhoeckx</Authors>
+        <Authors>D Crafting</Authors>
         <Company>D Crafting</Company>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
@@ -37,7 +37,7 @@
         <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
         <!-- Prevent warnings from unused code in dependencies -->
         <TrimmerDefaultAction>link</TrimmerDefaultAction>
-        <TargetFrameworks>net6.0;net8.0</TargetFrameworks>
+        <TargetFrameworks>net8.0;net10.0</TargetFrameworks>
     </PropertyGroup>
 
 
@@ -50,6 +50,9 @@
     </PropertyGroup>
 
     <!--COMPILE CONSTANTS -->
+    <PropertyGroup Condition=" '$(TargetFramework)' == 'net10.0' ">
+        <DefineConstants>$(DefineConstants);HAVE_SERIALIZABLE;HAVE_METHODINLINING;HAVE_TYPEISASSIGNABLEFROM;HAVE_FILEINFO;HAVE_SPAN</DefineConstants>
+    </PropertyGroup>
 
     <PropertyGroup Condition=" '$(TargetFramework)' == 'net8.0' ">
         <DefineConstants>$(DefineConstants);HAVE_SERIALIZABLE;HAVE_METHODINLINING;HAVE_TYPEISASSIGNABLEFROM;HAVE_FILEINFO;HAVE_SPAN</DefineConstants>

@@ -4,15 +4,14 @@ using System.Runtime.InteropServices;
 namespace Ruzzie.Common.Threading;
 
 /// <summary>
-/// A structure to capture a long value on a single cache line. With different read and write strategies for usage across threads.
+/// A structure to capture a long value on a single cache line with different read and write strategies for usage across threads.
 /// </summary>
-[StructLayout(LayoutKind.Sequential)]
+[StructLayout(LayoutKind.Explicit, Size = CACHE_LINE_SIZE_BYTES)]
 public struct VolatileLong
 {
-    // ReSharper disable once PrivateFieldCanBeConvertedToLocalVariable
-    // CacheLine padding
-    private readonly nint _padding = 0x0;
+    private const int CACHE_LINE_SIZE_BYTES = 64;
 
+    [FieldOffset(CACHE_LINE_SIZE_BYTES - sizeof(long))]
     private long _value;
 
     private VolatileLong(long value)
@@ -41,7 +40,9 @@ public struct VolatileLong
     /// </value>
     public long VolatileValue
     {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get { return System.Threading.Volatile.Read(ref _value); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         set { System.Threading.Volatile.Write(ref _value, value); }
     }
 
@@ -73,7 +74,7 @@ public struct VolatileLong
     /// </summary>
     /// <param name="newValue">The new value</param>
     /// <param name="comparand">The comparand (expected value)</param>
-    /// <returns>true if the exchange the comparand was equal to the current value, otherwise false.</returns>
+    /// <returns>true if the comparand was equal to the current value, otherwise false.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool AtomicCompareExchange(long newValue, long comparand)
     {
