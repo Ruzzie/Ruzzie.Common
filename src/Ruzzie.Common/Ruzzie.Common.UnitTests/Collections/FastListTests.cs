@@ -2,6 +2,8 @@
 using System.Buffers;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using FluentAssertions;
 using FsCheck;
 using FsCheck.Xunit;
@@ -302,5 +304,275 @@ public class FastListTests
         var act = () => list[index];
 
         act.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [Property]
+    public void ClearThenRefillNoPool(NonNegativeInt minSize, int[] first, int[] second)
+    {
+        //Arrange
+        using var list = new FastList<int>(minSize.Get % 64);
+        list.AddRange(first);
+        var capacity = list.Capacity;
+
+        //Act
+        list.Clear();
+        var countAfterClear = list.Count;
+        list.AddRange(second);
+
+        //Assert
+        countAfterClear.Should().Be(0);
+        list.Capacity.Should().BeGreaterOrEqualTo(capacity);
+        list.AsSpan().ToArray().Should().Equal(second);
+    }
+
+    [Property]
+    public void ClearThenRefillWithPool(NonNegativeInt minSize, string[] first, string[] second)
+    {
+        //Arrange
+        using var list = new FastList<string>(minSize.Get % 64, ArrayPool<string>.Shared);
+        list.AddRange(first);
+        var capacity = list.Capacity;
+
+        //Act
+        list.Clear();
+        var countAfterClear = list.Count;
+        list.AddRange(second);
+
+        //Assert
+        countAfterClear.Should().Be(0);
+        list.Capacity.Should().BeGreaterOrEqualTo(capacity);
+        list.AsSpan().ToArray().Should().Equal(second);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ClearKeepsTheArray(bool withPool)
+    {
+        //Arrange
+        using var list = new FastList<string>(4, withPool ? ArrayPool<string>.Shared : null);
+        list.Add("one");
+        var array = MemoryMarshal.TryGetArray<string>(list.Memory, out var before) ? before.Array : null;
+
+        //Act
+        list.Clear();
+
+        //Assert
+        MemoryMarshal.TryGetArray<string>(list.Memory, out var after).Should().BeTrue();
+        after.Array.Should().BeSameAs(array);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ClearThenRefillFromAZeroCapacityList(bool withPool)
+    {
+        //Arrange
+        using var list = new FastList<string>(0, withPool ? ArrayPool<string>.Shared : null);
+
+        //Act
+        list.Clear();
+        list.Add("one");
+        list.Clear();
+        list.Add("two");
+
+        //Assert
+        list.AsSpan().ToArray().Should().Equal("two");
+    }
+
+    [Fact]
+    public void ClearLetsGoOfItsItems()
+    {
+        //Arrange
+        using var list = new FastList<object>(4);
+        var item = AddAnItemNothingElseHolds(list);
+
+        //Act
+        list.Clear();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        //Assert
+        item.IsAlive.Should().BeFalse();
+    }
+
+    [Fact]
+    public void GrowingWipesTheArrayItGivesBackWhenItHoldsReferences()
+    {
+        //Arrange
+        var pool = new RecordingPool<string>();
+        using var list = new FastList<string>(2, pool);
+        list.Add("one");
+        list.Add("two");
+
+        //Act
+        list.Add("three");
+
+        //Assert
+        pool.HeldWhenReturned.Should().ContainSingle().Which.Should().OnlyContain(item => item == null);
+        list.AsSpan().ToArray().Should().Equal("one", "two", "three");
+    }
+
+    [Fact]
+    public void GrowingLeavesPlainValuesInTheArrayItGivesBack()
+    {
+        //Arrange
+        var pool = new RecordingPool<int>();
+        using var list = new FastList<int>(2, pool);
+        list.Add(1);
+        list.Add(2);
+
+        //Act
+        list.Add(3);
+
+        //Assert
+        pool.HeldWhenReturned.Should().ContainSingle().Which.Should().Equal(1, 2);
+    }
+
+    [Fact]
+    public void DisposeWipesTheArrayItGivesBackWhenItHoldsReferences()
+    {
+        //Arrange
+        var pool = new RecordingPool<string>();
+        var list = new FastList<string>(2, pool);
+        list.Add("one");
+
+        //Act
+        list.Dispose();
+
+        //Assert
+        pool.HeldWhenReturned.Should().ContainSingle().Which.Should().OnlyContain(item => item == null);
+    }
+
+    [Fact]
+    public void DisposeLeavesPlainValuesInTheArrayItGivesBack()
+    {
+        //Arrange
+        var pool = new RecordingPool<int>();
+        var list = new FastList<int>(2, pool);
+        list.Add(1);
+
+        //Act
+        list.Dispose();
+
+        //Assert
+        pool.HeldWhenReturned.Should().ContainSingle().Which.Should().Equal(1, 0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AddRangeOfItsOwnSpanWhileGrowingCopiesItsItems(bool withPool)
+    {
+        //Arrange
+        using var list = new FastList<int>(2, withPool ? new RecordingPool<int>() : null);
+        list.Add(1);
+        list.Add(2);
+
+        //Act
+        list.AddRange(list.AsSpan());
+
+        //Assert
+        list.AsSpan().ToArray().Should().Equal(1, 2, 1, 2);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AddRangeOfItsOwnSpanWhileGrowingCopiesItsReferences(bool withPool)
+    {
+        //Arrange
+        using var list = new FastList<string>(2, withPool ? new RecordingPool<string>() : null);
+        list.Add("one");
+        list.Add("two");
+
+        //Act
+        list.AddRange(list.AsSpan());
+
+        //Assert
+        list.AsSpan().ToArray().Should().Equal("one", "two", "one", "two");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AddRangeOfACollectionOverItsOwnArrayWhileGrowingCopiesItsItems(bool withPool)
+    {
+        //Arrange
+        using var list = new FastList<string>(2, withPool ? new RecordingPool<string>() : null);
+        list.Add("one");
+        list.Add("two");
+        MemoryMarshal.TryGetArray<string>(list.Memory, out var own).Should().BeTrue();
+
+        //Act
+        list.AddRange((ICollection<string>)new ArraySegment<string>(own.Array, 0, 2));
+
+        //Assert
+        list.AsSpan().ToArray().Should().Equal("one", "two", "one", "two");
+    }
+
+    [Fact]
+    public void DisposeTwiceReturnsOneArray()
+    {
+        //Arrange
+        var pool = new RecordingPool<int>();
+        var list = new FastList<int>(2, pool);
+
+        //Act
+        list.Dispose();
+        list.Dispose();
+
+        //Assert
+        pool.Returned.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public void AfterDisposeTheListReadsEmpty()
+    {
+        //Arrange
+        var list = new FastList<int>(4, ArrayPool<int>.Shared);
+        list.Add(1);
+
+        //Act
+        list.Dispose();
+
+        //Assert
+        list.Count.Should().Be(0);
+        list.AsSpan().Length.Should().Be(0);
+        list.Memory.Length.Should().Be(0);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference AddAnItemNothingElseHolds(FastList<object> list)
+    {
+        var item = new object();
+        list.Add(item);
+        return new WeakReference(item);
+    }
+
+    private sealed class RecordingPool<T> : ArrayPool<T>
+    {
+        public List<T[]> Returned         { get; } = new List<T[]>();
+        public List<T[]> HeldWhenReturned { get; } = new List<T[]>();
+
+        public override T[] Rent(int minimumLength)
+        {
+            return new T[minimumLength];
+        }
+
+        public override void Return(T[] array, bool clearArray = false)
+        {
+            if (clearArray)
+            {
+                Array.Clear(array);
+            }
+
+            Returned.Add(array);
+            HeldWhenReturned.Add((T[])array.Clone());
+
+            //as when the next renter overwrites the array
+            Array.Fill(array, default);
+        }
     }
 }

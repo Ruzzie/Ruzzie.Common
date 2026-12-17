@@ -555,4 +555,107 @@ namespace Ruzzie.Common.Benchmarks
       , Ms
       , S
     }
+
+    [MemoryDiagnoser]
+    public class FastListClearRefill
+    {
+        public readonly struct TwoFloats
+        {
+            public readonly float X;
+            public readonly float Y;
+
+            public TwoFloats(float x, float y)
+            {
+                X = x;
+                Y = y;
+            }
+        }
+
+        [Params(64, 4096)]
+        public int NumberOfItems;
+
+        private FastList<TwoFloats> _fastList;
+        private List<TwoFloats>     _list;
+
+        [GlobalSetup]
+        public void Setup()
+        {
+            _fastList = new FastList<TwoFloats>(NumberOfItems);
+            _list     = new List<TwoFloats>(NumberOfItems);
+        }
+
+        [GlobalCleanup]
+        public void Cleanup()
+        {
+            _fastList.Dispose();
+        }
+
+        [Benchmark(Baseline = true)]
+        public float ListFillClearRefill()
+        {
+            var list = _list;
+            list.Clear();
+            for (int i = 0; i < NumberOfItems; i++)
+            {
+                list.Add(new TwoFloats(i, i));
+            }
+
+            list.Clear();
+            for (int i = 0; i < NumberOfItems; i++)
+            {
+                list.Add(new TwoFloats(i, i));
+            }
+
+            var sum = 0f;
+            foreach (var item in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list))
+            {
+                sum += item.X;
+            }
+
+            return sum;
+        }
+
+        [Benchmark]
+        public float FastListFillClearRefill()
+        {
+            var list = _fastList;
+            list.Clear();
+            for (int i = 0; i < NumberOfItems; i++)
+            {
+                list.Add(new TwoFloats(i, i));
+            }
+
+            list.Clear();
+            for (int i = 0; i < NumberOfItems; i++)
+            {
+                list.Add(new TwoFloats(i, i));
+            }
+
+            var sum = 0f;
+            foreach (var item in list.AsSpan())
+            {
+                sum += item.X;
+            }
+
+            return sum;
+        }
+
+        [Benchmark]
+        public float FastListAddAsSpan()
+        {
+            using var list = new FastList<TwoFloats>(NumberOfItems);
+            for (int i = 0; i < NumberOfItems; i++)
+            {
+                list.Add(new TwoFloats(i, i));
+            }
+
+            var sum = 0f;
+            foreach (var item in list.AsSpan())
+            {
+                sum += item.X;
+            }
+
+            return sum;
+        }
+    }
 }

@@ -58,10 +58,12 @@ public sealed class FastList<T> : IMemoryOwner<T>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void AddWithResize(T item)
     {
-        var size = _count;
+        var size     = _count;
+        var oldArray = _array;
         EnsureCapacity(size + 1);
         _count       = size + 1;
         _array[size] = item;
+        ReturnIfReplaced(oldArray);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -85,8 +87,19 @@ public sealed class FastList<T> : IMemoryOwner<T>
         }
 
         _array = newArray;
-        //Cleanup old array
-        _arrayPool?.Return(oldArray);
+    }
+
+    private void ReturnIfReplaced(T[] oldArray)
+    {
+        if (!ReferenceEquals(oldArray, _array))
+        {
+            ReturnToPool(oldArray);
+        }
+    }
+
+    private void ReturnToPool(T[] array)
+    {
+        _arrayPool?.Return(array, clearArray: RuntimeHelpers.IsReferenceOrContainsReferences<T>());
     }
 
     /// Returns a <see cref="ReadOnlySpan{T}"/> of the underlying array.
@@ -105,11 +118,28 @@ public sealed class FastList<T> : IMemoryOwner<T>
     ///The number of items
     public int Count => _count;
 
+    /// Removes all items and keeps the capacity.
+    public void Clear()
+    {
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+        {
+            Array.Clear(_array, 0, _count);
+        }
+
+        _count = 0;
+    }
+
     /// <inheritdoc />
     public void Dispose()
     {
-        _arrayPool?.Return(_array);
+        if (_array == null)
+        {
+            return;
+        }
+
+        ReturnToPool(_array);
         _array = null!; //force dereference, is this the best way, I don't know..
+        _count = 0;
     }
 
     /// <inheritdoc />
@@ -148,12 +178,14 @@ public sealed class FastList<T> : IMemoryOwner<T>
             //what to do with possible errors ...
             var currentSize = _count;
             var newSize     = currentSize + toAddSize;
+            var oldArray    = _array;
             EnsureCapacity(newSize);
 
             var to = _array.AsSpan(_count..);
             value.TryCopyTo(to);
 
             _count = newSize;
+            ReturnIfReplaced(oldArray); //after the copy: value can be a span of this list
         }
     }
 
@@ -171,9 +203,11 @@ public sealed class FastList<T> : IMemoryOwner<T>
         var toAddCount = otherCollection.Count;
         if (toAddCount > 0)
         {
+            var oldArray = _array;
             EnsureCapacity(_count + toAddCount);
             otherCollection.CopyTo(_array, _count);
             _count += toAddCount;
+            ReturnIfReplaced(oldArray);
         }
     }
 
